@@ -61,7 +61,23 @@ public partial class WebGameUI:MonoBehaviour {
  void Awake(){g=GetComponent<GameManager>();if(g==null)g=gameObject.AddComponent<GameManager>();market=GetComponent<MarketManager>();if(market==null)market=gameObject.AddComponent<MarketManager>();}
  void Start(){ApplyDisplaySettings();font=CreateUiFont();Build();g.Changed+=Refresh;g.Toast+=Toast;g.Overheated+=GameOver;market.Changed+=Refresh;market.Event+=News;market.ModalOpen=()=>modal!=null||intro!=null;Refresh();if(g.SaveBlocked)StorageIssue();else if(!g.S.running)GameOver();else if(PlayerPrefs.GetInt("webport_opening",0)==0)Opening(false);else if(PlayerPrefs.GetInt("webport_tutorial",0)==0)Tutorial();}
  void OnDestroy(){if(g!=null){g.Changed-=Refresh;g.Toast-=Toast;g.Overheated-=GameOver;}if(market!=null){market.Changed-=Refresh;market.Event-=News;}if(canvas!=null)Destroy(canvas.gameObject);}
- void Update(){if(Keyboard.current!=null&&Keyboard.current.escapeKey.wasPressedThisFrame)HandleBack();float hottest=g.Hottest();if(modal==null&&intro==null&&g.S.running&&PlayerPrefs.GetInt("mining_fan_animation",1)==1){float speed=hottest>=65?720:280;float step=-speed*Time.unscaledDeltaTime;foreach(var f in fans)if(f!=null)f.Rotate(0,0,step);}uiTick+=Time.unscaledDeltaTime;if(uiTick>=.2f){uiTick=0;Refresh();}}
+ // A short Android back press can begin and end within one rendered frame.
+ InputAction backAction;
+ bool backQueued;
+ void OnEnable(){
+  backAction=new InputAction("Back",InputActionType.Button,"<Keyboard>/escape");
+  backAction.performed+=QueueBack;
+  backAction.Enable();
+ }
+ void QueueBack(InputAction.CallbackContext context){backQueued=true;}
+ void OnDisable(){
+  backQueued=false;
+  backAction?.Dispose();
+  backAction=null;
+ }
+ void Update(){
+  if(backQueued){backQueued=false;HandleBack();}
+  float hottest=g.Hottest();if(modal==null&&intro==null&&g.S.running&&PlayerPrefs.GetInt("mining_fan_animation",1)==1){float speed=hottest>=65?720:280;float step=-speed*Time.unscaledDeltaTime;foreach(var f in fans)if(f!=null)f.Rotate(0,0,step);}uiTick+=Time.unscaledDeltaTime;if(uiTick>=.2f){uiTick=0;Refresh();}}
  RectTransform Rect(Transform p,string name,float x,float y,float w,float h){var r=new GameObject(name,typeof(RectTransform)).GetComponent<RectTransform>();r.SetParent(p,false);r.anchorMin=r.anchorMax=new Vector2(0,1);r.pivot=new Vector2(0,1);r.anchoredPosition=new Vector2(x,-y);r.sizeDelta=new Vector2(w,h);return r;}
  Image Paint(RectTransform r,Color c){var i=r.gameObject.AddComponent<Image>();i.color=c;i.raycastTarget=false;return i;}
  RectTransform Box(Transform p,string name,float x,float y,float w,float h,Color c,Color? border=null,int bw=2){var r=Rect(p,name,x,y,w,h);Paint(r,border??c);if(border.HasValue){var fill=Rect(r,"Fill",bw,bw,w-bw*2,h-bw*2);Paint(fill,c).raycastTarget=false;}return r;}
