@@ -266,7 +266,15 @@ public partial class WebGameUI:MonoBehaviour {
   if(saveAlert!=null){saveAlert.transform.SetAsLastSibling();saveAlert.text=g.WriteFailed?"저장 실패 · 저장 공간을 확보하세요. 자동 재시도 중":"";}
   var c=g.MiningCoin();coinIcon.text=new[]{"B","E","D","N","404","Q"}[Array.IndexOf(Catalog.Coins,c)];money.text=N(g.Balance(c.id));coin.text=c.name+" 채굴 중";rate.text="+"+D(g.TotalAuto())+" / 초";cash.text="₩ 현금 "+N(g.S.cash);fork.text="포크 "+g.S.fork;temp.text=Mathf.FloorToInt(g.Hottest())+"°C";temp.color=g.Hottest()>=85?Red:g.Hottest()>=65?Gold:White;power.text=g.TotalPower()+"W";bill.text="-₩"+g.ElectricityPerMinute()+"/분";fever.text=g.S.fever?"◆ 채굴 집중 | ×"+(g.HasFork("fever")?3:2)+" | "+g.S.feverTime+"초 ◆":"◆ 채굴 집중 | 준비 중 | "+g.S.feverCooldown+"초 ◆";
  string layout=g.S.propertyId+":"+g.S.racksInstalled;if(layout!=roomKey)BuildRoom();string key=layout;for(int i=0;i<g.SlotCapacity();i++){var it=g.At(i);key+=it==null?"-":it.uid+":"+it.modelId+":"+it.coolerId;key+="|";}if(key!=rackKey){rackKey=key;BuildRack();}for(int i=0;i<rackTemps.Count;i++)if(rackTemps[i]!=null){var gpu=g.At(i);rackTemps[i].text=gpu==null?"":Mathf.FloorToInt(gpu.temp)+"°C";}foreach(var update in live.ToArray())update();}
- void ClearChildren(Transform parent){foreach(Transform child in parent){child.gameObject.SetActive(false);Destroy(child.gameObject);}}
+ void ClearChildren(Transform parent){
+#if UNITY_EDITOR
+  if(!Application.isPlaying){
+   for(int i=parent.childCount-1;i>=0;i--)DestroyImmediate(parent.GetChild(i).gameObject);
+   return;
+  }
+#endif
+  foreach(Transform child in parent){child.gameObject.SetActive(false);Destroy(child.gameObject);}
+ }
  void FocusRack(int index){Canvas.ForceUpdateCanvases();roomPan.StopMovement();roomPan.horizontalNormalizedPosition=index==0?0:1;}
  Button RoomButton(Transform parent,string label,float x,float y,float w,float h,Action action,Color? accent=null,int size=12){return Button(parent,label,x,y,w,h,()=>{if(roomPan.CanTap)action();},accent,size);}
  void BuildRoom(){
@@ -330,7 +338,11 @@ public partial class WebGameUI:MonoBehaviour {
  void Open(string type){if(!g.S.running&&type!="trade")return;Close(false);page=type;string title=type=="career"?"미션과 업적":type=="album"?"GPU 도감":type=="ledger"?"경영 통계":type=="gpu"?"장착 관리":type=="inventory"?"장비 보관함":type=="oc"?"오버클럭":type=="cool"?"랙 냉각 연구소":type=="shop"?"장비 상점":type=="fork"?"포크 업그레이드":type=="news"?"채굴 경제신문":type=="estate"?"부동산 · 공간 확장":type=="privacy"?"개인정보 및 문의":type=="settings"?"설정":type=="goals"?"다음 성장 목표":"코인 거래소";
  modal=Box(screen,"Modal",0,0,480,854,new Color(.01f,.02f,.05f,.94f));modal.GetComponent<Image>().raycastTarget=true;var box=Box(modal,"Popup",20,type=="news"?190:32,440,type=="news"?422:746,Panel,C("56658c"),3);Text(box,title,12,8,354,35,16,Cyan);var closeButton=Button(box,"X",387,8,40,35,()=>Close(),Red,18);var closeLabel=closeButton.GetComponentInChildren<Text>();closeLabel.fontStyle=FontStyles.Bold;closeLabel.textWrappingMode=TextWrappingModes.NoWrap;closeLabel.overflowMode=TextOverflowModes.Overflow;ScrollRect sc;content=Scroll(box,14,55,412,type=="news"?352:675,out sc);y=0;
  switch(type){case "career":CareerPage();break;case "album":Album();break;case "ledger":Ledger();break;case "privacy":Privacy();break;case "settings":Settings();break;case "goals":Goals();break;case "estate":Estate();break;case "gpu":GPU();break;case "inventory":Inventory();break;case "oc":OC();break;case "cool":Cool();break;case "shop":Shop();break;case "fork":Fork();break;case "trade":Trade();break;case "news":NewsContent();break;}content.sizeDelta=new Vector2(412,y+8);Refresh();}
- public void Close(bool reset=true){live.Clear();if(modal!=null){modal.gameObject.SetActive(false);Destroy(modal.gameObject);}modal=null;page="";if(reset){pendingSlot=-1;equipUid=null;coolTarget=null;}}
+ public void Close(bool reset=true){live.Clear();if(modal!=null){modal.gameObject.SetActive(false);
+#if UNITY_EDITOR
+  if(!Application.isPlaying)DestroyImmediate(modal.gameObject);else
+#endif
+  Destroy(modal.gameObject);}modal=null;page="";if(reset){pendingSlot=-1;equipUid=null;coolTarget=null;}}
  string Certification(){int t=g.RigTier();if(t==8)return "QUANTUM 인증 완료 · 모든 GPU 등급 해금";var n=Catalog.GPUs[t+1];return "현재 "+Catalog.GPUs[t].name+" 인증 · 다음 "+n.name+"\n운영 "+g.Duration(g.S.runSeconds)+" / "+g.Duration(g.RequiredSeconds(n))+"\n누적 채굴 "+N(g.S.totalMined)+" / "+N(n.unlockMined);}
  void GpuTile(GpuItem item,string title,string label,Action action){
   var r=Card(title,"",166);var model=Catalog.GPU(item.modelId);
@@ -400,7 +412,7 @@ public partial class WebGameUI:MonoBehaviour {
   Text(parent,(preview?"장착 후 "+current+" → "+rows+"행":"위쪽 "+rows+"행 적용")+"\n냉각 GPU "+(preview?before+" → "+after:after.ToString())+"개\n청록: 적용 / 회색: 미적용",left+155,top,237,98,12,White,TextAnchor.UpperLeft);
  }
  void PurchasedGpu(GpuItem item){
-  Open("shop");foreach(Transform child in content){child.gameObject.SetActive(false);Destroy(child.gameObject);}live.Clear();y=0;
+  Open("shop");ClearChildren(content);live.Clear();y=0;
   Card(Catalog.GPU(item.modelId).name+" 구매 완료",item.slot>=0?SlotName(item.slot)+"에 장착했습니다.":"보관함에 저장했습니다. 빈 슬롯을 누르면 바로 장착합니다.",94);
   if(item.slot<0){int empty=0;
    for(int i=0;i<g.SlotCapacity();i++){
