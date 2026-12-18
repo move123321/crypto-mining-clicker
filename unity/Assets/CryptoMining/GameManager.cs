@@ -116,6 +116,7 @@ namespace CryptoMining
         public event Action<string> Toast;
         public event Action Overheated;
 
+        public bool WriteFailed;
         public bool SaveEnabled=true;
         public bool SaveBlocked;public string SaveNotice="";
         float secAcc,saveAcc;
@@ -162,8 +163,8 @@ namespace CryptoMining
         public void Save()
         {
             if(S==null||!SaveEnabled||SaveBlocked)return;
-            try{SaveStore.Write(SavePath,S);}
-            catch(Exception e){SaveNotice="저장에 실패했습니다. 저장 공간을 확인하세요.";Debug.LogWarning("Save failed: "+e.Message);}
+            try{SaveStore.Write(SavePath,S);if(WriteFailed){WriteFailed=false;SaveNotice="";Say("저장이 정상화되었습니다.");}}
+            catch(Exception e){WriteFailed=true;SaveNotice="저장에 실패했습니다. 저장 공간을 확인하세요.";Debug.LogWarning("Save failed: "+e.Message);}
         }
 
         void OnApplicationQuit(){Save();}

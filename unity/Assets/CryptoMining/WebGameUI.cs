@@ -93,6 +93,7 @@ public partial class WebGameUI:MonoBehaviour {
  }
  public void HandleBack(){
   if(g.SaveBlocked)return;
+  if(confirmingLoss){GameOver();return;}
   if(modal!=null){Close();return;}
   if(intro!=null){if(!g.S.running)return;StopIntro();return;}
   Open("settings");
@@ -140,9 +141,36 @@ public partial class WebGameUI:MonoBehaviour {
   Card("데이터 삭제 및 기기 변경","앱 데이터 삭제 또는 앱 삭제 시 진행 상황과 설정이 삭제될 수 있습니다.\n다른 기기로 진행 상황이 자동 이전되지 않습니다.",140);
   Card("이메일 문의","문의 시 보내주신 이메일 주소와 문의 내용은 답변과 문제 해결에 사용합니다.\n비밀번호나 신분증 등 민감한 정보는 보내지 마세요.",140);
  }
+ bool confirmingLoss;
+ Text saveAlert;
+ void Guide(){
+  if(g.Equipped().Count>=2)return;
+  var card=Card("GPU 두 장 가동하기","",152);
+  var label=Text(card,"",10,36,392,62,13);
+  string target=g.S.miningCoinId;
+  var action=Button(card,"",10,106,392,36,()=>{
+   var spare=g.S.items.Find(x=>x.slot<0);
+   if(spare!=null){equipUid=spare.uid;Open("inventory");}
+   else if(g.S.items.Count==0)Open("inventory");
+   else if(g.S.cash>=g.GpuPrice(0))Open("shop");
+   else {g.SetTradeCoin(target);Open("trade");}
+  },Green);
+  LiveText(label,()=>{
+   var button=action.GetComponentInChildren<Text>();
+   if(g.S.items.Count==0){button.text="보관함 열기";return "기본 장비를 받아 시작하세요.";}
+   if(g.S.items.Exists(x=>x.slot<0)){button.text="장착할 슬롯 선택";return "보관 중인 GPU를 빈 슬롯에 장착하세요.";}
+   double gap=g.GpuPrice(0)-g.S.cash;
+   if(gap<=0){button.text="상점에서 GPU 구매";return "GPU를 구매한 뒤 빈 슬롯을 선택하세요.";}
+   foreach(var c in Catalog.Coins)if(g.Balance(c.id)*market.Price(c.id)>g.Balance(target)*market.Price(target))target=c.id;
+   double value=g.Balance(target)*market.Price(target);
+   button.text=Catalog.Coin(target).name+" 거래소 열기";
+   return "기본 GPU까지 ₩"+N(Math.Ceiling(gap))+" 부족\n"+(value>=gap?"지금 판매하면 구매 가능":"채굴 후 판매하세요")+" · 판매 예상 ₩"+N(value);
+  });
+ }
  void Goals(){
+  Guide();
   var contract=g.S.contract;g.EnsureContract();contract=g.S.contract;
-  var c=Card("1. 계약으로 장비 자금 모으기","",136);var reading=Text(c,"",12,40,388,74,14);LiveText(reading,()=>"현재 계약 "+N(contract.progress)+" / "+N(contract.target)+"\n완료 보상 ₩"+N(contract.reward)+" · 거래소에서 수령");
+  var c=Card("1. 계약으로 장비 자금 모으기","",136);var reading=Text(c,"",12,40,388,74,14);LiveText(reading,()=>Catalog.Coin(contract.coinId).name+(contract.type=="mine"?" 채굴 ":" 판매 ")+N(contract.progress)+" / "+N(contract.target)+"\n완료 보상 ₩"+N(contract.reward)+" · 거래소에서 수령");
   ActionCard("2. 다음 GPU 인증",Certification(),"장착 관리 열기",()=>Open("gpu"),Green,182);
   ActionCard("3. 채굴실 확장",g.S.propertyId==0?"원룸 작업실 ₩30,000\n현재 현금 ₩"+N(g.S.cash):g.S.racksInstalled<2?"두 번째 랙 ₩15,000\n현재 현금 ₩"+N(g.S.cash):"확장 완료 · 랙 2개와 GPU 최대 16개", "부동산 열기",()=>Open("estate"),Gold,155);
   ActionCard("4. 환생 준비","최종 GPU "+g.QuantumCount()+" / "+g.RebirthReq()+"개\n운영 "+g.Duration(g.S.runSeconds)+" / "+g.Duration(g.RebirthSeconds()),"포크 및 환생 보기",()=>Open("fork"),Cyan,155);
@@ -178,7 +206,10 @@ public partial class WebGameUI:MonoBehaviour {
   var label=Text(display,"코인 판매",4,42,74,12,9,Green,TextAnchor.MiddleCenter);
   label.textWrappingMode=TextWrappingModes.NoWrap;label.overflowMode=TextOverflowModes.Overflow;
  }
- void Refresh(){if(money==null||g.S==null)return;var c=g.MiningCoin();coinIcon.text=new[]{"B","E","D","N","404","Q"}[Array.IndexOf(Catalog.Coins,c)];money.text=N(g.Balance(c.id));coin.text=c.name+" 채굴 중";rate.text="+"+D(g.TotalAuto())+" / 초";cash.text="₩ 현금 "+N(g.S.cash);fork.text="포크 "+g.S.fork;temp.text=Mathf.FloorToInt(g.Hottest())+"°C";temp.color=g.Hottest()>=85?Red:g.Hottest()>=65?Gold:White;power.text=g.TotalPower()+"W";bill.text="-₩"+g.ElectricityPerMinute()+"/분";fever.text=g.S.fever?"◆ 채굴 집중 | ×"+(g.HasFork("fever")?3:2)+" | "+g.S.feverTime+"초 ◆":"◆ 채굴 집중 | 준비 중 | "+g.S.feverCooldown+"초 ◆";
+ void Refresh(){if(money==null||g.S==null)return;
+  if(g.WriteFailed&&saveAlert==null)saveAlert=Text(screen,"",10,2,460,32,13,Red,TextAnchor.MiddleCenter);
+  if(saveAlert!=null){saveAlert.transform.SetAsLastSibling();saveAlert.text=g.WriteFailed?"저장 실패 · 저장 공간을 확보하세요. 자동 재시도 중":"";}
+  var c=g.MiningCoin();coinIcon.text=new[]{"B","E","D","N","404","Q"}[Array.IndexOf(Catalog.Coins,c)];money.text=N(g.Balance(c.id));coin.text=c.name+" 채굴 중";rate.text="+"+D(g.TotalAuto())+" / 초";cash.text="₩ 현금 "+N(g.S.cash);fork.text="포크 "+g.S.fork;temp.text=Mathf.FloorToInt(g.Hottest())+"°C";temp.color=g.Hottest()>=85?Red:g.Hottest()>=65?Gold:White;power.text=g.TotalPower()+"W";bill.text="-₩"+g.ElectricityPerMinute()+"/분";fever.text=g.S.fever?"◆ 채굴 집중 | ×"+(g.HasFork("fever")?3:2)+" | "+g.S.feverTime+"초 ◆":"◆ 채굴 집중 | 준비 중 | "+g.S.feverCooldown+"초 ◆";
  string layout=g.S.propertyId+":"+g.S.racksInstalled;if(layout!=roomKey)BuildRoom();string key=layout;for(int i=0;i<g.SlotCapacity();i++){var it=g.At(i);key+=it==null?"-":it.uid+":"+it.modelId+":"+it.coolerId;key+="|";}if(key!=rackKey){rackKey=key;BuildRack();}for(int i=0;i<rackTemps.Count;i++)if(rackTemps[i]!=null){var gpu=g.At(i);rackTemps[i].text=gpu==null?"":Mathf.FloorToInt(gpu.temp)+"°C";}foreach(var update in live.ToArray())update();}
  void ClearChildren(Transform parent){foreach(Transform child in parent){child.gameObject.SetActive(false);Destroy(child.gameObject);}}
  void FocusRack(int index){Canvas.ForceUpdateCanvases();roomPan.StopMovement();roomPan.horizontalNormalizedPosition=index==0?0:1;}
@@ -262,12 +293,16 @@ public partial class WebGameUI:MonoBehaviour {
    else GpuTile(item,SlotName(slot)+" · "+Catalog.Cooler(item.coolerId).name,"보관함으로 이동",()=>{g.Unequip(item.uid);Open("gpu");});
   }
  }
+ string Specs(GpuItem item){
+  var model=Catalog.GPU(item.modelId);
+  return D(model.autoMine)+"/초 · "+model.power+"W · 열 "+(model.id*12+100)+"%";
+ }
  void Inventory(){
   Card("미장착 장비 보관함","보관 GPU "+(g.S.items.Count-g.Equipped().Count)+"개 · 쿨러 "+g.S.coolingItems.Count+"개\n장착된 GPU는 ‘장착 관리’에서 관리합니다.",96);
   if(g.S.items.Count==0)ActionCard("다시 시작할 장비가 없나요?","최종 장비를 잃었을 때 기본 GPU를 지원받을 수 있습니다.","기본 GPU 지원받기",()=>{g.EmergencyStarter();Open("inventory");});
   var selected=g.Find(equipUid);
-  if(selected!=null){Card("장착 슬롯 선택",Catalog.GPU(selected.modelId).name+" · 기존 GPU는 보관함으로 이동합니다.",86);
-   for(int i=0;i<g.SlotCapacity();i++){int slot=i;var old=g.At(i);Button(content,SlotName(i)+" · "+(old==null?"비어 있음":Catalog.GPU(old.modelId).name),(i%2)*210,y,202,50,()=>{g.Equip(selected.uid,slot);equipUid=null;Open("inventory");},old==null?Cyan:Gold,11);if(i%2==1)y+=58;}
+  if(selected!=null){Card("장착 슬롯 선택",Catalog.GPU(selected.modelId).name+" · "+Specs(selected)+"\n열은 기본 GPU 대비 자동 발열입니다. 교체 시 기존 GPU는 보관됩니다.",121);
+   for(int i=0;i<g.SlotCapacity();i++){int slot=i;var old=g.At(i);Button(content,SlotName(i)+" · "+(old==null?"비어 있음":Catalog.GPU(old.modelId).name+"\n"+Specs(old)),(i%2)*210,y,202,70,()=>{g.Equip(selected.uid,slot);equipUid=null;Open("inventory");},old==null?Cyan:Gold,11);if(i%2==1)y+=78;}
    Button(content,"선택 취소",0,y,412,36,()=>{equipUid=null;Open("inventory");},Red);y+=45;
   }
   foreach(var item in g.S.items)if(item.slot<0)GpuTile(item,"보관 중","장착 위치 선택",()=>{equipUid=item.uid;Open("inventory");});
@@ -312,9 +347,14 @@ public partial class WebGameUI:MonoBehaviour {
  void PurchasedGpu(GpuItem item){
   Open("shop");foreach(Transform child in content){child.gameObject.SetActive(false);Destroy(child.gameObject);}live.Clear();y=0;
   Card(Catalog.GPU(item.modelId).name+" 구매 완료",item.slot>=0?SlotName(item.slot)+"에 장착했습니다.":"보관함에 저장했습니다. 빈 슬롯을 누르면 바로 장착합니다.",94);
-  if(item.slot<0){int empty=0;for(int i=0;i<g.SlotCapacity();i++){int slot=i;if(g.At(slot)!=null)continue;empty++;
-   Button(content,SlotName(slot)+"에 장착",0,y,412,38,()=>{if(g.At(slot)!=null){Toast("이미 사용 중인 슬롯입니다.");PurchasedGpu(item);return;}g.Equip(item.uid,slot);Close();FocusRack(slot/8);},Cyan,13);y+=46;
-  }if(empty==0)ActionCard("빈 슬롯이 없습니다","구매한 GPU는 보관함에 있습니다. 교체할 장비를 직접 선택하세요.","장착 위치 선택",()=>{equipUid=item.uid;Open("inventory");},Gold,130);}
+  if(item.slot<0){int empty=0;
+   for(int i=0;i<g.SlotCapacity();i++){
+    int slot=i;if(i%8==0){Text(content,"랙 "+(i/8+1),0,y,412,24,13,Cyan);y+=28;}
+    bool free=g.At(i)==null;if(free)empty++;
+    Button(content,"슬롯 "+(i%8+1)+(free?"에 장착":" · 사용 중"),(i%2)*210,y,202,38,free?(Action)(()=>{if(g.At(slot)!=null)return;g.Equip(item.uid,slot);Close();FocusRack(slot/8);}):null,free?Cyan:Muted,13);
+    if(i%2==1)y+=44;
+   }
+   if(empty==0)ActionCard("빈 슬롯이 없습니다","구매한 GPU는 보관함에 있습니다. 교체할 장비를 직접 선택하세요.","장착 위치 선택",()=>{equipUid=item.uid;Open("inventory");},Gold,130);}
   Button(content,item.slot<0?"보관하고 계속 쇼핑":"계속 쇼핑",0,y,412,38,()=>Open("shop"));y+=46;
   content.sizeDelta=new Vector2(412,y+8);Refresh();
  }
@@ -359,10 +399,10 @@ public partial class WebGameUI:MonoBehaviour {
   string coin=g.S.tradeCoinId;
   var card=Card("빠른 판매 · "+Catalog.Coin(coin).name,"",151);
   var balance=Text(card,"",10,37,392,60,13);LiveText(balance,()=>"보유 "+D(g.Balance(coin))+" · 현금 ₩"+N(g.S.cash)+"\n전량 판매 예상 ₩"+N(g.Balance(coin)*market.Price(coin))+" · 현재 시세 기준");
-  var sell=Button(card,"선택 코인 전량 판매",10,107,392,34,()=>{if(g.Sell(coin,g.Balance(coin)))Open("trade");},Gold);
+  var sell=Button(card,Catalog.Coin(coin).name+" 전량 판매",10,107,392,34,()=>{if(g.Sell(coin,g.Balance(coin)))Open("trade");},Gold);
   live.Add(()=>sell.interactable=g.Balance(coin)>0);
  }
- void Trade(){QuickSale();Card("코인 선택","코인 해금은 환생 전까지 유지됩니다\n현재 채굴: "+g.MiningCoin().name,86);for(int i=0;i<Catalog.Coins.Length;i++){var c=Catalog.Coins[i];bool u=g.CoinUnlocked(c);float x=(i%2)*210;var tile=Box(content,c.name,x,y,202,112,Dark,g.S.tradeCoinId==c.id?Cyan:C("405071"));Text(tile,c.name,8,6,186,23,13,Cyan);var quote=Text(tile,"",8,31,186,39,11);LiveText(quote,()=>u?"₩"+market.Price(c.id).ToString("0.000")+" · 보유 "+D(g.Balance(c.id)):Catalog.GPU(c.unlockGpu).name+" 획득 시 해금");Button(tile,"차트",8,75,88,29,u?(Action)(()=>{g.SetTradeCoin(c.id);Open("trade");}):null,Cyan,10);Button(tile,g.S.miningCoinId==c.id?"채굴중":"채굴",104,75,90,29,u?(Action)(()=>{g.SetMiningCoin(c.id);Open("trade");}):null,null,10);if(i%2==1)y+=120;}
+ void Trade(){QuickSale();Card("코인 선택","코인 해금은 환생 전까지 유지됩니다\n현재 채굴: "+g.MiningCoin().name,86);for(int i=0;i<Catalog.Coins.Length;i++){var c=Catalog.Coins[i];bool u=g.CoinUnlocked(c);float x=(i%2)*210;var tile=Box(content,c.name,x,y,202,112,Dark,g.S.tradeCoinId==c.id?Cyan:C("405071"));Text(tile,c.name,8,6,186,23,13,Cyan);var quote=Text(tile,"",8,31,186,39,11);LiveText(quote,()=>u?"₩"+market.Price(c.id).ToString("0.000")+" · 보유 "+D(g.Balance(c.id)):Catalog.GPU(c.unlockGpu).name+" 획득 시 해금");Button(tile,"차트·판매",8,75,88,29,u?(Action)(()=>{g.SetTradeCoin(c.id);Open("trade");}):null,Cyan,10);Button(tile,g.S.miningCoinId==c.id?"채굴중":"채굴",104,75,90,29,u?(Action)(()=>{g.SetMiningCoin(c.id);Open("trade");}):null,null,10);if(i%2==1)y+=120;}
  g.EnsureContract();var q=g.S.contract;var contract=Card("채굴 계약 · 완료 "+g.S.contractsCompleted,"",155);var qt=Text(contract,"",10,37,392,68,12);LiveText(qt,()=>(q.type=="mine"?"채굴":"판매")+" 계약 · "+Catalog.Coin(q.coinId).name+"\n"+N(q.progress)+" / "+N(q.target)+" · 보상 ₩"+N(q.reward));var claim=Button(contract,"[ 계약 보상 받기 ]",10,110,392,34,()=>{g.ClaimContract();Open("trade");},C("d383ff"));live.Add(()=>claim.interactable=q.progress>=q.target);
  string id=g.S.tradeCoinId;var chartBox=Card(Catalog.Coin(id).name+" / 원 · 5초봉","",275);var price=Text(chartBox,"",10,32,392,27,17,Gold);LiveText(price,()=>"₩"+market.Price(id).ToString("0.000"));var chart=Rect(chartBox,"Candlestick Chart",10,65,392,165).gameObject.AddComponent<CandleChart>();chart.Bind(market,id);var stats=Text(chartBox,"",10,233,392,33,11,Muted);LiveText(stats,()=>"다음 시세 "+Mathf.CeilToInt(market.Countdown)+"초 · 보유 "+D(g.Balance(id))+"\n전량 판매 예상 ₩"+N(g.Balance(id)*market.Price(id)));
  Text(content,"판매할 "+Catalog.Coin(id).name+" 수량",0,y,412,26,13);y+=30;var inputRect=Box(content,"판매 수량",0,y,412,45,Dark,Cyan);var input=inputRect.gameObject.AddComponent<TMP_InputField>();var inputImage=inputRect.GetComponent<Image>();inputImage.raycastTarget=true;input.targetGraphic=inputImage;input.textComponent=Text(inputRect,"",10,4,392,37,17);input.placeholder=Text(inputRect,"판매 수량 입력",10,4,392,37,14,Muted);input.textViewport=inputRect;input.contentType=TMP_InputField.ContentType.DecimalNumber;y+=54;var estimate=Text(content,"",0,y,412,30,12,Gold);y+=38;LiveText(estimate,()=>{double amount;return double.TryParse(input.text,NumberStyles.Float,CultureInfo.InvariantCulture,out amount)&&!double.IsInfinity(amount)&&!double.IsNaN(amount)?"예상 수령 ₩"+N(amount*market.Price(id)):"수량을 입력하세요.";});Button(content,"[ 입력 수량 판매 ]",0,y,412,40,()=>{double a;if(double.TryParse(input.text,NumberStyles.Float,CultureInfo.InvariantCulture,out a)&&g.Sell(id,a))Open("trade");else Toast("판매 수량과 보유 코인을 확인하세요.");},Cyan);y+=49;var all=Button(content,"[ "+Catalog.Coin(id).name+" 전량 판매 ]",0,y,412,40,()=>{g.Sell(id,g.Balance(id));Open("trade");});live.Add(()=>all.interactable=g.Balance(id)>0);y+=49;}
@@ -375,13 +415,21 @@ public partial class WebGameUI:MonoBehaviour {
   Text(paper,market.NewsBody,14,151,384,76,14,C("34484a"),TextAnchor.UpperLeft);
   y=249;Button(content,market.NewsCategory=="장비 소식"?"상점 보기":market.NewsCategory=="전력 소식"?"장착 관리 보기":"거래소 보기",0,y,412,40,()=>Open(market.NewsCategory=="장비 소식"?"shop":market.NewsCategory=="전력 소식"?"gpu":"trade"),Gold);y+=48;Button(content,"확인",0,y,412,40,()=>Close(),Cyan);y+=44;
  }
+ void ConfirmLoss(){
+  StopIntro();confirmingLoss=true;
+  intro=Box(screen,"Confirm loss",0,0,480,854,Dark);intro.GetComponent<Image>().raycastTarget=true;
+  Text(intro,"GPU를 포기할까요?\n장착된 GPU 중 무작위 한 장이 영구 삭제됩니다.",30,250,420,110,17,White,TextAnchor.MiddleCenter);
+  Button(intro,"취소 · 수리 화면으로",40,380,400,48,GameOver,Cyan);
+  Button(intro,"GPU 한 장 영구 삭제",40,465,400,44,()=>{confirmingLoss=false;if(g.ResolveOverheat(false)){StopIntro();if(g.Equipped().Count==0)Open("inventory");}},Red);
+ }
  void GameOver(){
+  confirmingLoss=false;
   Close();StopIntro();intro=Box(screen,"Repair choice",0,0,480,854,new Color(.03f,.01f,.02f,.98f));intro.GetComponent<Image>().raycastTarget=true;var b=Box(intro,"Overheat",25,175,430,460,Panel,Red,3);
   Text(b,"과열! 채굴을 일시 중지했어요",18,18,394,48,21,Red,TextAnchor.MiddleCenter);
   Text(b,"수리하면 모든 GPU를 보존하고 30°C로 냉각합니다.\n\n수리비 ₩"+N(g.RepairCost())+" · 보유 ₩"+N(g.S.cash)+"\n\n수리를 포기하면 장착 GPU 중 무작위 1개가 삭제됩니다. 현금·코인·다른 장비는 유지됩니다.",20,83,390,176,15);
   Button(b,"수리하고 계속하기",20,277,390,42,g.S.cash>=g.RepairCost()?(Action)(()=>{if(g.ResolveOverheat(true))StopIntro();}):null,Green);
   Button(b,"보유 코인 전량 판매",20,333,390,42,()=>{foreach(var c in Catalog.Coins)g.Sell(c.id,g.Balance(c.id));GameOver();},Gold);
-  Button(b,"수리 포기 · 무작위 GPU 1개 삭제",20,389,390,42,()=>{g.ResolveOverheat(false);StopIntro();if(g.S.items.Count==0)Open("inventory");},Red,12);
+  Button(b,"수리 포기 · 무작위 GPU 1개 삭제",20,389,390,42,ConfirmLoss,Red,12);
  }
  // Original opening and tutorial copy, retained from index.html.
  static readonly string[] cutLabels={"시스템 시작","장비 가동","시장 연결","장비 확장","최종 목표"},cutTitles={"낡은 채굴실","첫 번째 GPU","가상 코인 시장 접속","더 강한 장비","목표: QUANTUM"},cutArt={"●\n전력 꺼짐\n...\n신호 감지","▣\nRTX 1090\n온도 30°C\n상태: 가동 중","₿ Ξ Ð ✦ Q\n시장 연결 : 연결됨\n시세 변동 : 활성","▣  ▣  ▣\nGPU / 냉각 / 전력\n나만의 채굴실","⚛\nRTX 6090 QUANTUM\n환생 시스템\n잠김"},cutText={"불 꺼진 작은 방.\n책상 위에는 오래된 채굴 장비 한 대만 남아 있다.","전원을 넣자 RTX 1090의 팬이 천천히 돌기 시작한다.\n이 한 장이 모든 것의 시작이다.","채굴한 코인은 시장에서 현금으로 바꿀 수 있다.\n하지만 시세는 계속 움직이고, 어떤 코인은 갑자기 폭등하거나 급락한다.","더 좋은 GPU를 사고, 냉각을 강화하고, 새로운 코인을 해금하라.\n작은 랙은 점점 거대한 채굴 시스템으로 변한다.","최종 목표는 RTX 6090 QUANTUM과 환생 프로토콜.\n지금부터 첫 번째 채굴을 시작한다."};
