@@ -51,6 +51,8 @@ namespace CryptoMining
         public int seenMilestones,highestGpuUnlocked;
         public long totalClicks;
         public double cash,totalMined;
+        public Career career;
+
         public bool running=true,overclock,fever;
         public int feverTime,feverCooldown=20;
         public string miningCoinId="btcx",tradeCoinId="btcx";
@@ -107,6 +109,18 @@ namespace CryptoMining
         public static CoolerDef Cooler(int id){ return id>=0&&id<Coolers.Length?Coolers[id]:Coolers[0]; }
     }
 
+    [Serializable]
+    public class Career
+    {
+        public int models,claimed,day,taps,seconds,safe,best;
+        public double mined,sales,power,expenses,rewards;
+        public bool daily,initialized;
+        public int Count {get{int n=0;for(int i=0;i<9;i++)if((models&(1<<i))!=0)n++;return n;}}
+        public void Advance(int today){
+            if(today<=day)return;
+            day=today;taps=seconds=0;daily=false;
+        }
+    }
     public class GameManager : MonoBehaviour
     {
         public static GameManager I;
@@ -135,6 +149,32 @@ namespace CryptoMining
             while(secAcc>=1){secAcc-=1;Tick();}
         }
 
+        public Career Records(){
+            if(S.career==null)S.career=new Career();
+            if(!S.career.initialized){S.career.mined=S.totalMined;S.career.initialized=true;}
+            var r=S.career;
+            foreach(var item in S.items)r.models|=1<<item.modelId;
+            r.Advance((DateTime.Today-new DateTime(2000,1,1)).Days);
+            return r;
+        }
+        public int Progress(int i){
+            var r=Records();
+            switch(i){
+                case 0:return (int)Math.Min(10000,r.mined);
+                case 1:return r.Count;
+                case 2:return r.best;
+                case 3:return r.day%2==0?r.taps:r.seconds;
+                default:return 0;
+            }
+        }
+        public static readonly int[] Targets={10000,3,600,60};
+        public static readonly int[] Prizes={1000,2500,1500,500};
+        public bool Collected(int i){var r=Records();return i==3?r.daily:(r.claimed&(1<<i))!=0;}
+        public void Collect(int i){
+            if(i<0||i>=Targets.Length||!S.running||Collected(i)||Progress(i)<Targets[i])return;
+            var r=Records();if(i==3)r.daily=true;else r.claimed|=1<<i;
+            S.cash+=Prizes[i];r.rewards+=Prizes[i];Save();Fire();Say("보상 수령");
+        }
         SaveData Fresh()
         {
             SaveData s=new SaveData();
@@ -154,7 +194,7 @@ namespace CryptoMining
             for(int i=0;i<Catalog.Coins.Length;i++) if(BalanceObj(Catalog.Coins[i].id)==null)S.coins.Add(new CoinBalance{id=Catalog.Coins[i].id});
             if(S.forkUnlocked==null)S.forkUnlocked=new List<string>();
             if(!S.forkUnlocked.Contains("root"))S.forkUnlocked.Add("root");
-            MigrateSave();
+            MigrateSave();Records();
             if(!CoinUnlocked(Catalog.Coin(S.miningCoinId)))S.miningCoinId="btcx";
             if(!CoinUnlocked(Catalog.Coin(S.tradeCoinId)))S.tradeCoinId="btcx";
             EnsureContract();
@@ -175,8 +215,9 @@ namespace CryptoMining
         {
             if(!SimulationActive)return;
             S.runSeconds++;
+            var record=Records();if(S.items.Exists(x=>x.slot>=0)){record.seconds++;record.safe++;record.best=Math.Max(record.best,record.safe);}
             S.electricityTimer++;
-            if(S.electricityTimer>=60){S.electricityTimer=0;S.cash=Math.Max(0,S.cash-ElectricityPerMinute());}
+            if(S.electricityTimer>=60){S.electricityTimer=0;double bill=Math.Min(S.cash,ElectricityPerMinute());record.power+=bill;S.cash-=bill;}
 
             CoinDef coin=MiningCoin();
             List<GpuItem> eq=Equipped();
@@ -184,7 +225,7 @@ namespace CryptoMining
             {
                 GpuItem g=eq[i]; GPUDef m=Catalog.GPU(g.modelId);
                 double baseGain=m.autoMine*AutoMul(),gain=baseGain*coin.mineRate;
-                AddCoin(coin.id,gain); S.totalMined+=baseGain; ProgressContract("mine",coin.id,gain);
+                AddCoin(coin.id,gain); S.totalMined+=baseGain;record.mined+=baseGain; ProgressContract("mine",coin.id,gain);
                 float heat=(40f/600f)*(1+m.id*.12f)*HeatMul(g); if(S.overclock)heat*=1.3f;
                 g.temp=Mathf.Max(25,g.temp+heat-Cooling(g));
             }
@@ -207,13 +248,13 @@ namespace CryptoMining
                 GpuItem g=eq[i];GPUDef m=Catalog.GPU(g.modelId);double b=m.click*ClickMul(),gain=Math.Floor(b*coin.mineRate);total+=gain;work+=b;
                 float heat=(.12f+m.id*.025f)*HeatMul(g);if(S.overclock)heat*=1.3f;g.temp+=heat;
             }
-            AddCoin(coin.id,total);S.totalMined+=work;S.totalClicks++;ProgressContract("mine",coin.id,total);CheckHeat();Fire();return total;
+            AddCoin(coin.id,total);var career=Records();career.taps++;career.mined+=work;S.totalMined+=work;S.totalClicks++;ProgressContract("mine",coin.id,total);CheckHeat();Fire();return total;
         }
 
         public bool BuyGpu(int id,int slot=-1)
         {
             GPUDef m=Catalog.GPU(id);if(!Certified(m)){Say("GPU 인증 조건 미달");return false;}if(S.cash<GpuPrice(id)){Say("현금 부족");return false;}
-            S.cash-=GpuPrice(id);GpuItem g=new GpuItem{uid="gpu_"+S.uidCounter++,modelId=id,temp=30,coolerId=0,slot=-1};S.items.Add(g);RememberCoinUnlocks();
+            Records().expenses+=GpuPrice(id);S.cash-=GpuPrice(id);GpuItem g=new GpuItem{uid="gpu_"+S.uidCounter++,modelId=id,temp=30,coolerId=0,slot=-1};S.items.Add(g);Records();RememberCoinUnlocks();
             if(slot>=0&&slot<SlotCapacity()&&At(slot)==null)g.slot=slot;SyncCoolers();Say(m.name+" 구매 완료");Save();Fire();return true;
         }
 
@@ -221,7 +262,7 @@ namespace CryptoMining
         {
             if(rack<0||rack>=S.racksInstalled)return false;GpuItem g=At(rack*8);if(g==null){Say("1번 슬롯에 GPU 필요");return false;}if(g.modelId>=Catalog.GPUs.Length-1){Say("최고 등급");return false;}
             GPUDef cur=Catalog.GPU(g.modelId),next=Catalog.GPU(g.modelId+1);if(!Certified(next)){Say("다음 GPU 인증 잠김");return false;}if(S.cash<cur.upgradeCost){Say("현금 부족");return false;}
-            S.cash-=cur.upgradeCost;g.modelId++;RememberCoinUnlocks();g.temp=Mathf.Max(30,g.temp-8);Say(next.name+" 업그레이드");Save();Fire();return true;
+            Records().expenses+=cur.upgradeCost;S.cash-=cur.upgradeCost;Records();g.modelId++;Records();RememberCoinUnlocks();g.temp=Mathf.Max(30,g.temp-8);Say(next.name+" 업그레이드");Save();Fire();return true;
         }
 
         public void Equip(string uid,int slot){GpuItem g=Find(uid);if(g==null||slot<0||slot>=SlotCapacity())return;GpuItem old=At(slot);if(old!=null)old.slot=-1;g.slot=slot;SyncCoolers();Save();Fire();}
@@ -230,7 +271,7 @@ namespace CryptoMining
         public bool BuyCooler(string uid,int coolerId,int rack=0)
         {
             CoolerDef c=Catalog.Cooler(coolerId);if(rack<0||rack>=S.racksInstalled||!S.running||coolerId<=0||!CoolerUnlocked(c)||S.cash<c.cost){Say("현금 또는 냉각 인증 조건 부족");return false;}
-            S.cash-=c.cost;var unit=new CoolingItem{uid="cool_"+S.coolUidCounter++,coolerId=coolerId};S.coolingItems.Add(unit);
+            Records().expenses+=c.cost;S.cash-=c.cost;var unit=new CoolingItem{uid="cool_"+S.coolUidCounter++,coolerId=coolerId};S.coolingItems.Add(unit);
             EquipCoolerToRack(unit.uid,rack);Say(c.name+" 구매 및 랙 장착 완료");return true;
         }
         public int SlotCapacity(){return S.racksInstalled*8;}
@@ -239,11 +280,11 @@ namespace CryptoMining
         public const int StudioCost=30000, ExtraRackCost=15000;
         public bool BuyStudio(){
             if(!S.running||S.propertyId!=0||S.cash<StudioCost){Say("확장 비용이 부족하거나 이미 원룸 작업실입니다.");return false;}
-            S.cash-=StudioCost;S.propertyId=1;Save();Fire();Say("원룸 작업실로 이사했습니다. 오른쪽 공간에 랙을 설치하세요.");return true;
+            Records().expenses+=StudioCost;S.cash-=StudioCost;S.propertyId=1;Save();Fire();Say("원룸 작업실로 이사했습니다. 오른쪽 공간에 랙을 설치하세요.");return true;
         }
         public bool BuyRack(){
             if(!S.running||S.racksInstalled>=PropertyRackLimit()||S.cash<ExtraRackCost){Say("설치 공간 또는 랙 구매 비용이 부족합니다.");return false;}
-            S.cash-=ExtraRackCost;S.racksInstalled++;SyncCoolers();Save();Fire();Say("두 번째 랙 설치 완료 · GPU와 쿨러를 장착하세요.");return true;
+            Records().expenses+=ExtraRackCost;S.cash-=ExtraRackCost;S.racksInstalled++;SyncCoolers();Save();Fire();Say("두 번째 랙 설치 완료 · GPU와 쿨러를 장착하세요.");return true;
         }
         public void EquipCooler(string coolingUid,string gpuUid){var gpu=Find(gpuUid);EquipCoolerToRack(coolingUid,gpu!=null&&gpu.slot>=0?gpu.slot/8:0);}
         public void EquipCoolerToRack(string coolingUid,int rack){
@@ -284,7 +325,7 @@ namespace CryptoMining
         public double RepairCost(){double value=0;foreach(var gpu in Equipped())value+=Catalog.GPU(gpu.modelId).price;return Math.Max(500,Math.Round(value*.08));}
         public bool ResolveOverheat(bool repair){
             if(!S.repairPending)return false;RememberCoinUnlocks();
-            if(repair){if(S.cash<RepairCost()){Say("수리비가 부족합니다. 코인을 판매하거나 장비 포기를 선택하세요.");return false;}S.cash-=RepairCost();}
+            if(repair){if(S.cash<RepairCost()){Say("수리비가 부족합니다. 코인을 판매하거나 장비 포기를 선택하세요.");return false;}Records().expenses+=RepairCost();S.cash-=RepairCost();}
             else {var cards=Equipped();if(cards.Count>0){var lost=cards[UnityEngine.Random.Range(0,cards.Count)];S.items.Remove(lost);Say(Catalog.GPU(lost.modelId).name+" 고장으로 폐기");}}
             foreach(var gpu in S.items)gpu.temp=30;
             S.repairPending=false;S.running=true;S.overclock=false;secAcc=0;SyncCoolers();Save();Fire();return true;
@@ -307,7 +348,7 @@ namespace CryptoMining
         public bool Sell(string id,double amount)
         {
             double bal=Balance(id);if(double.IsNaN(amount)||double.IsInfinity(amount)||amount<=0||amount>bal||MarketManager.I==null)return false;
-            SetBalance(id,bal-amount);ProgressContract("sell",id,amount);S.cash+=amount*MarketManager.I.Price(id);Say(Catalog.Coin(id).name+" 판매");Save();Fire();return true;
+            SetBalance(id,bal-amount);ProgressContract("sell",id,amount);double income=amount*MarketManager.I.Price(id);S.cash+=income;Records().sales+=income;Say(Catalog.Coin(id).name+" 판매");Save();Fire();return true;
         }
 
         public void EnsureContract()
@@ -317,7 +358,7 @@ namespace CryptoMining
             S.contract=new ContractState{type=type,coinId=coin.id,target=Math.Round((type=="mine"?900:450)*scale*(1+Math.Min(S.contractsCompleted,12)*.08)),reward=Math.Round(3500*scale*(1+Math.Min(S.contractsCompleted,12)*.10)),progress=0};
         }
         void ProgressContract(string type,string id,double amount){EnsureContract();if(S.contract.type==type&&S.contract.coinId==id&&S.contract.progress<S.contract.target){S.contract.progress=Math.Min(S.contract.target,S.contract.progress+amount);if(S.contract.progress>=S.contract.target)Say("계약 완료");}}
-        public void ClaimContract(){EnsureContract();if(S.contract.progress<S.contract.target)return;S.cash+=S.contract.reward;S.contractsCompleted++;S.contract=null;EnsureContract();Save();Fire();Say("계약 보상 수령");}
+        public void ClaimContract(){EnsureContract();if(S.contract.progress<S.contract.target)return;Records().rewards+=S.contract.reward;S.cash+=S.contract.reward;S.contractsCompleted++;S.contract=null;EnsureContract();Save();Fire();Say("계약 보상 수령");}
 
         public bool HasFork(string id){return S.forkUnlocked.Contains(id);}
         public bool BuyFork(string id,string req)
@@ -331,9 +372,9 @@ namespace CryptoMining
         public bool CanRebirth(){return S.running&&QuantumCount()>=RebirthReq()&&S.runSeconds>=RebirthSeconds();}
         public void Rebirth()
         {
-            if(!CanRebirth())return;int r=S.rebirths+1,f=S.fork+1;List<string> forks=new List<string>(S.forkUnlocked);var marketHistory=S.markets;int property=S.propertyId,racks=S.racksInstalled,seen=S.seenMilestones;S=Fresh();S.seenMilestones=seen;S.propertyId=property;S.racksInstalled=racks;S.markets=marketHistory;S.rebirths=r;S.fork=f;S.forkUnlocked=forks;EnsureContract();Save();Fire();Say("환생 완료 · 포크 +1");
+            if(!CanRebirth())return;int r=S.rebirths+1,f=S.fork+1;List<string> forks=new List<string>(S.forkUnlocked);var marketHistory=S.markets;int property=S.propertyId,racks=S.racksInstalled,seen=S.seenMilestones;var history=Records();history.safe=0;S=Fresh();S.career=history;Records();S.seenMilestones=seen;S.propertyId=property;S.racksInstalled=racks;S.markets=marketHistory;S.rebirths=r;S.fork=f;S.forkUnlocked=forks;EnsureContract();Save();Fire();Say("환생 완료 · 포크 +1");
         }
-        public void Restart(){int r=S.rebirths,f=S.fork;List<string> forks=new List<string>(S.forkUnlocked);var marketHistory=S.markets;int property=S.propertyId,racks=S.racksInstalled,seen=S.seenMilestones;S=Fresh();S.seenMilestones=seen;S.propertyId=property;S.racksInstalled=racks;S.markets=marketHistory;S.rebirths=r;S.fork=f;S.forkUnlocked=forks;EnsureContract();Save();Fire();}
+        public void Restart(){int r=S.rebirths,f=S.fork;List<string> forks=new List<string>(S.forkUnlocked);var marketHistory=S.markets;int property=S.propertyId,racks=S.racksInstalled,seen=S.seenMilestones;var history=Records();history.safe=0;S=Fresh();S.career=history;Records();S.seenMilestones=seen;S.propertyId=property;S.racksInstalled=racks;S.markets=marketHistory;S.rebirths=r;S.fork=f;S.forkUnlocked=forks;EnsureContract();Save();Fire();}
 
         public List<GpuItem> Equipped(){List<GpuItem> l=new List<GpuItem>();for(int s=0;s<SlotCapacity();s++){GpuItem g=At(s);if(g!=null)l.Add(g);}return l;}
         public GpuItem At(int slot){for(int i=0;i<S.items.Count;i++)if(S.items[i].slot==slot)return S.items[i];return null;}
@@ -368,7 +409,7 @@ namespace CryptoMining
         public float Hottest(){float h=25;int capacity=SlotCapacity();for(int slot=0;slot<capacity;slot++){var gpu=At(slot);if(gpu!=null)h=Mathf.Max(h,gpu.temp);}return h;}
         public string Duration(int s){int h=s/3600,m=(s%3600)/60;return h>0?h+"시간 "+m+"분":m+"분";}
 
-        void CheckHeat(){if(Hottest()>=100&&S.running){S.running=false;S.repairPending=true;Save();if(Overheated!=null)Overheated();}}
+        void CheckHeat(){if(Hottest()>=100&&S.running){Records().safe=0;S.running=false;S.repairPending=true;Save();if(Overheated!=null)Overheated();}}
         void Say(string m){if(Toast!=null)Toast(m);}
         void Fire(){if(Changed!=null)Changed();}
     }

@@ -94,7 +94,7 @@ public partial class WebGameUI:MonoBehaviour {
  public void HandleBack(){
   if(g.SaveBlocked)return;
   if(confirmingLoss){GameOver();return;}
-  if(modal!=null){Close();return;}
+  if(modal!=null){if(page=="career"||page=="album"||page=="ledger"){Open("goals");return;}Close();return;}
   if(intro!=null){if(!g.S.running)return;StopIntro();return;}
   Open("settings");
  }
@@ -167,8 +167,63 @@ public partial class WebGameUI:MonoBehaviour {
    return "기본 GPU까지 ₩"+N(Math.Ceiling(gap))+" 부족\n"+(value>=gap?"지금 판매하면 구매 가능":"채굴 후 판매하세요")+" · 판매 예상 ₩"+N(value);
   });
  }
+ void CareerPage(){
+  string[] names={"누적 채굴 10,000","GPU 3종 수집","과열 없이 600초 가동"};
+  for(int j=3;j>=0;j--){
+   int i=j;
+   var card=Card(i==3?"오늘의 미션 · 자정 갱신":"업적 · "+names[i],"",110);
+   var info=Text(card,"",10,35,392,25,12);
+   var claim=Button(card,"",10,66,392,34,()=>g.Collect(i),Gold);
+   var caption=claim.GetComponentInChildren<Text>();
+   LiveText(info,()=>{
+    int amount=g.Progress(i),goal=GameManager.Targets[i];
+    bool done=g.Collected(i);
+    claim.interactable=!done&&amount>=goal;
+    caption.text=done?"수령 완료":amount>=goal?"보상 받기":"진행 중";
+    return (i==3?(g.Records().day%2==0?"GPU 터치 ":"가동 시간(초) "):"진행 ")+N(Math.Min(goal,amount))+" / "+N(goal)+" · ₩"+N(GameManager.Prizes[i]);
+   });
+  }
+  Button(content,"GPU 도감",0,y,201,44,()=>Open("album"),Cyan);
+  Button(content,"경영 통계",210,y,202,44,()=>Open("ledger"),Green);y+=54;
+  Button(content,"목표로 돌아가기",0,y,412,38,()=>Open("goals"));y+=46;
+ }
+ void Album(){
+  var r=g.Records();
+  Card("GPU 도감 · "+r.Count+" / "+Catalog.GPUs.Length,"획득한 모델은 환생 후에도 기록됩니다.",79);
+  foreach(var model in Catalog.GPUs){
+   bool found=(r.models&(1<<model.id))!=0;
+   var card=Card((found?"수집 · ":"미수집 · ")+model.name,"",135);
+   Text(card,"클릭 "+N(model.click)+" · 자동 "+D(model.autoMine)+"/초\n전력 "+model.power+"W\n"+(found?"수집 완료":g.Certified(model)?"상점에서 구매 가능":"인증 "+g.Duration(g.RequiredSeconds(model))+" · 채굴 "+N(model.unlockMined)),10,37,247,90,12);
+   if(found)GpuCardArt.Build(Rect(card,"GPU Preview",265,43,135,68),model.id,FanSprite());
+   else Text(card,"?",270,38,120,76,26,Muted,TextAnchor.MiddleCenter);
+  }
+ }
+ void Ledger(){
+  var r=g.Records();
+  Card("누적 경영 통계","1.4.0부터 집계 · 환생 후에도 유지됩니다.\n순수익은 매출과 보상에서 모든 지출을 뺀 값입니다.",110);
+  var chart=Card("수입과 지출 비교","",316);
+  string[] titles={"코인 판매","보상","전기요금","장비·확장·수리"};
+  for(int j=0;j<4;j++){
+   int i=j;
+   var label=Text(chart,"",10,40+65*i,392,28,13);
+   var track=Box(chart,"Track",10,73+65*i,392,12,Panel);
+   var bar=Box(track,"Value",0,0,0,12,i<2?Green:Gold);
+   LiveText(label,()=>{
+    double amount=i==0?r.sales:i==1?r.rewards:i==2?r.power:r.expenses;
+    double max=Math.Max(1,Math.Max(Math.Max(r.sales,r.rewards),Math.Max(r.power,r.expenses)));
+    bar.sizeDelta=new Vector2((float)(392*amount/max),12);
+    return titles[i]+"  ₩"+N(amount);
+   });
+  }
+  var net=Card("누적 순수익","",90);
+  LiveText(Text(net,"",10,36,392,39,18,Cyan),()=>"₩"+N(r.sales+r.rewards-r.power-r.expenses));
+ }
  void Goals(){
+  Button(content,"오늘의 미션 · 업적",0,y,202,42,()=>Open("career"),Gold);
+  Button(content,"도감",210,y,94,42,()=>Open("album"),Cyan);
+  Button(content,"통계",312,y,100,42,()=>Open("ledger"),Green);y+=52;
   Guide();
+  Button(content,"계약 확인 · 보상 수령",0,y,412,38,()=>Open("trade"),Cyan);y+=47;
   var contract=g.S.contract;g.EnsureContract();contract=g.S.contract;
   var c=Card("1. 계약으로 장비 자금 모으기","",136);var reading=Text(c,"",12,40,388,74,14);LiveText(reading,()=>Catalog.Coin(contract.coinId).name+(contract.type=="mine"?" 채굴 ":" 판매 ")+N(contract.progress)+" / "+N(contract.target)+"\n완료 보상 ₩"+N(contract.reward)+" · 거래소에서 수령");
   ActionCard("2. 다음 GPU 인증",Certification(),"장착 관리 열기",()=>Open("gpu"),Green,182);
@@ -272,9 +327,9 @@ public partial class WebGameUI:MonoBehaviour {
  float y; RectTransform Card(string title,string detail,float h=110,float detailHeight=-1){var r=Box(content,title,0,y,412,h,Dark,C("394765"));Text(r,title,10,7,392,26,14,Green);if(!string.IsNullOrEmpty(detail))Text(r,detail,10,37,392,detailHeight>=0?detailHeight:h-44,12,White,TextAnchor.UpperLeft);y+=h+9;return r;}
  void ActionCard(string title,string detail,string label,Action a,Color? accent=null,float h=158){var r=Card(title,detail,h,h-89);Button(r,label,10,h-44,392,34,a,accent);}
  void LiveText(Text t,Func<string> f){Action a=()=>{if(t!=null)t.text=f();};live.Add(a);a();}
- void Open(string type){if(!g.S.running&&type!="trade")return;Close(false);page=type;string title=type=="gpu"?"장착 관리":type=="inventory"?"장비 보관함":type=="oc"?"오버클럭":type=="cool"?"랙 냉각 연구소":type=="shop"?"장비 상점":type=="fork"?"포크 업그레이드":type=="news"?"채굴 경제신문":type=="estate"?"부동산 · 공간 확장":type=="privacy"?"개인정보 및 문의":type=="settings"?"설정":type=="goals"?"다음 성장 목표":"코인 거래소";
+ void Open(string type){if(!g.S.running&&type!="trade")return;Close(false);page=type;string title=type=="career"?"미션과 업적":type=="album"?"GPU 도감":type=="ledger"?"경영 통계":type=="gpu"?"장착 관리":type=="inventory"?"장비 보관함":type=="oc"?"오버클럭":type=="cool"?"랙 냉각 연구소":type=="shop"?"장비 상점":type=="fork"?"포크 업그레이드":type=="news"?"채굴 경제신문":type=="estate"?"부동산 · 공간 확장":type=="privacy"?"개인정보 및 문의":type=="settings"?"설정":type=="goals"?"다음 성장 목표":"코인 거래소";
  modal=Box(screen,"Modal",0,0,480,854,new Color(.01f,.02f,.05f,.94f));modal.GetComponent<Image>().raycastTarget=true;var box=Box(modal,"Popup",20,type=="news"?190:32,440,type=="news"?422:746,Panel,C("56658c"),3);Text(box,title,12,8,354,35,16,Cyan);var closeButton=Button(box,"X",387,8,40,35,()=>Close(),Red,18);var closeLabel=closeButton.GetComponentInChildren<Text>();closeLabel.fontStyle=FontStyles.Bold;closeLabel.textWrappingMode=TextWrappingModes.NoWrap;closeLabel.overflowMode=TextOverflowModes.Overflow;ScrollRect sc;content=Scroll(box,14,55,412,type=="news"?352:675,out sc);y=0;
- switch(type){case "privacy":Privacy();break;case "settings":Settings();break;case "goals":Goals();break;case "estate":Estate();break;case "gpu":GPU();break;case "inventory":Inventory();break;case "oc":OC();break;case "cool":Cool();break;case "shop":Shop();break;case "fork":Fork();break;case "trade":Trade();break;case "news":NewsContent();break;}content.sizeDelta=new Vector2(412,y+8);Refresh();}
+ switch(type){case "career":CareerPage();break;case "album":Album();break;case "ledger":Ledger();break;case "privacy":Privacy();break;case "settings":Settings();break;case "goals":Goals();break;case "estate":Estate();break;case "gpu":GPU();break;case "inventory":Inventory();break;case "oc":OC();break;case "cool":Cool();break;case "shop":Shop();break;case "fork":Fork();break;case "trade":Trade();break;case "news":NewsContent();break;}content.sizeDelta=new Vector2(412,y+8);Refresh();}
  public void Close(bool reset=true){live.Clear();if(modal!=null){modal.gameObject.SetActive(false);Destroy(modal.gameObject);}modal=null;page="";if(reset){pendingSlot=-1;equipUid=null;coolTarget=null;}}
  string Certification(){int t=g.RigTier();if(t==8)return "QUANTUM 인증 완료 · 모든 GPU 등급 해금";var n=Catalog.GPUs[t+1];return "현재 "+Catalog.GPUs[t].name+" 인증 · 다음 "+n.name+"\n운영 "+g.Duration(g.S.runSeconds)+" / "+g.Duration(g.RequiredSeconds(n))+"\n누적 채굴 "+N(g.S.totalMined)+" / "+N(n.unlockMined);}
  void GpuTile(GpuItem item,string title,string label,Action action){
@@ -390,7 +445,7 @@ public partial class WebGameUI:MonoBehaviour {
  void RebirthDialog(){
   Close();modal=Box(screen,"Rebirth confirmation",0,0,480,854,new Color(.01f,.02f,.05f,.96f));modal.GetComponent<Image>().raycastTarget=true;var r=Box(modal,"Conditions",25,180,430,420,Panel,Cyan);
   bool ready=g.CanRebirth();Text(r,ready?"환생할 준비가 되었습니다":"조건을 달성하지 못했습니다",18,15,394,45,20,ready?Green:Gold);
-  Text(r,"최종 GPU 장착: "+g.QuantumCount()+" / "+g.RebirthReq()+"개\n운영 시간: "+g.Duration(g.S.runSeconds)+" / "+g.Duration(g.RebirthSeconds())+"\n남은 시간: "+Mathf.CeilToInt(Mathf.Max(0,g.RebirthSeconds()-g.S.runSeconds)/60f)+"분\n\n초기화: 현금, 코인, GPU, 쿨러, 회차 기록\n유지: 부동산·랙, 환생 횟수, 포크, 영구 업그레이드",20,78,390,216,15);
+  Text(r,"최종 GPU 장착: "+g.QuantumCount()+" / "+g.RebirthReq()+"개\n운영 시간: "+g.Duration(g.S.runSeconds)+" / "+g.Duration(g.RebirthSeconds())+"\n남은 시간: "+Mathf.CeilToInt(Mathf.Max(0,g.RebirthSeconds()-g.S.runSeconds)/60f)+"분\n\n초기화: 현금, 코인, GPU, 쿨러, 회차 기록\n유지: 부동산·랙, 포크, 영구 강화, 업적·도감·통계",20,78,390,216,15);
   if(ready)Button(r,"환생하기 · 포크 +1",20,308,390,42,()=>{int before=g.S.rebirths;g.Rebirth();if(before==0&&g.S.rebirths==1)PlayMilestone(true);else Open("fork");},Green);
   Button(r,ready?"취소":"확인",20,363,390,40,()=>Open("fork"),Cyan);
  }

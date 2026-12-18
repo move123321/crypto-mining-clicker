@@ -59,6 +59,7 @@ public static class ReleaseLayoutAudit {
   }finally{ui.Close();for(int i=0;i<keys.Length;i++){if(had[i])PlayerPrefs.SetInt(keys[i],saved[i]);else PlayerPrefs.DeleteKey(keys[i]);}PlayerPrefs.Save();Application.targetFrameRate=originalFps;}
  }
  public static void Run(){
+  GameplayChecks.Run();
   var host=new GameObject("Release UI checks");var g=host.AddComponent<GameManager>();GameManager.I=g;g.SaveEnabled=false;g.S=new SaveData{cash=99999999,runSeconds=20000,totalMined=99999999,propertyId=1,racksInstalled=2};g.S.items.Add(new GpuItem{uid="gpu_1",slot=0,temp=55});g.S.forkUnlocked.Add("root");
   var market=host.AddComponent<MarketManager>();MarketManager.I=market;market.Init();g.EnsureContract();var ui=host.AddComponent<WebGameUI>();Set(ui,"g",g);Set(ui,"market",market);Set(ui,"font",typeof(WebGameUI).GetMethod("CreateUiFont",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,null));Call(ui,"Build");Call(ui,"Refresh");
   var canvas=(Canvas)Get(ui,"canvas");canvas.GetComponent<MobileSafeArea>().enabled=false;
@@ -76,6 +77,24 @@ public static class ReleaseLayoutAudit {
   if(g.RackCoolerLevel(0)!=2||g.S.coolingItems.Find(x=>x.coolerId==2)==null)throw new Exception("Vapor chamber button purchases and equips cooler tier two");
   ui.Close();Call(ui,"Refresh");
   CheckPurchaseAndSale(ui,g);
+  var original=g.S;
+  g.S=new SaveData{totalMined=15000};
+  g.S.items.Add(new GpuItem{uid="legacy",slot=0,modelId=2});
+  var record=g.Records();
+  if(record.Count!=1||record.mined!=15000)throw new Exception("Legacy migration failed");
+  record.taps=record.seconds=60;
+  g.Collect(3);g.Collect(3);
+  if(g.S.cash!=500)throw new Exception("Duplicate daily reward");
+  g.Collect(0);g.Collect(0);
+  if(g.S.cash!=1500)throw new Exception("Duplicate achievement");
+  g.S=JsonUtility.FromJson<SaveData>(JsonUtility.ToJson(g.S));
+  if(!g.Collected(0)||!g.Collected(3))throw new Exception("Reward state lost");
+  var saved=g.Records();saved.Advance(saved.day+1);
+  if(saved.daily||saved.seconds!=0||saved.taps!=0||!g.Collected(0))throw new Exception("Daily rollover");
+  g.S.items[0].modelId=8;g.S.runSeconds=g.RebirthSeconds();g.Rebirth();
+  if(g.S.rebirths!=1||!g.Collected(0)||g.Records().Count!=3)throw new Exception("Career lost on rebirth");
+  g.S=original;
+  Debug.Log("CAREER_CHECKS_PASSED");
   CheckSettings(ui,canvas);
   var camera=new GameObject("Camera",typeof(Camera)).GetComponent<Camera>();var render=new RenderTexture(1080,2400,24);camera.targetTexture=render;canvas.renderMode=RenderMode.ScreenSpaceCamera;canvas.worldCamera=camera;canvas.planeDistance=10;var scaler=canvas.GetComponent<CanvasScaler>();scaler.uiScaleMode=CanvasScaler.ScaleMode.ConstantPixelSize;scaler.scaleFactor=2;
   var screen=(RectTransform)Get(ui,"screen");var safe=new Rect(0,90,1080,2210);screen.localScale=MobileSafeArea.Fit(safe,2);screen.anchoredPosition=(safe.center-new Vector2(540,1200))/2;
@@ -83,17 +102,17 @@ public static class ReleaseLayoutAudit {
   foreach(var size in new[]{new Vector2Int(720,1280),new Vector2Int(1080,2400)}){
    camera.targetTexture=null;render.Release();UnityEngine.Object.DestroyImmediate(render);render=new RenderTexture(size.x,size.y,24);camera.targetTexture=render;
    screen.localScale=MobileSafeArea.Fit(new Rect(0,80,size.x,size.y-120),2);screen.anchoredPosition=new Vector2(0,20);
-   foreach(var page in new[]{"settings","privacy","goals","gpu","inventory","cool","shop","fork","trade","estate","purchase"}){
+   foreach(var page in new[]{"settings","privacy","goals","gpu","inventory","cool","shop","fork","trade","estate","career","album","ledger","purchase"}){
     if(page=="purchase")Call(ui,"PurchasedGpu",new GpuItem{uid="preview",slot=-1});else Call(ui,"Open",page);Canvas.ForceUpdateCanvases();
     if(page=="settings")foreach(var slider in ((RectTransform)Get(ui,"modal")).GetComponentsInChildren<Slider>()){
      float trackWidth=((RectTransform)slider.fillRect.parent).rect.width;
      if(slider.handleRect.rect.height>54||Mathf.Abs(slider.fillRect.rect.width-trackWidth*slider.normalizedValue)>.5f)throw new Exception("Volume slider geometry must fit its track and value");
     }
     foreach(var text in canvas.GetComponentsInChildren<TextMeshProUGUI>()){text.ForceMeshUpdate();if(text.isTextOverflowing){overflows++;Debug.Log("LAYOUT_OVERFLOW "+size+" / "+page+" / "+text.text);}}Canvas.ForceUpdateCanvases();camera.Render();camera.Render();
-    if(size.x==720&&(page=="purchase"||page=="trade"||page=="cool"||page=="goals"||page=="shop"||page=="settings")){RenderTexture.active=render;var shot=new Texture2D(size.x,size.y,TextureFormat.RGB24,false);shot.ReadPixels(new Rect(0,0,size.x,size.y),0,0);shot.Apply();File.WriteAllBytes(Path.GetFullPath("../audit-"+page+".png"),shot.EncodeToPNG());UnityEngine.Object.DestroyImmediate(shot);RenderTexture.active=null;}
-    ui.HandleBack();if(Get(ui,"modal")!=null)throw new Exception("Back must close "+page);
+    if(size.x==720&&(page=="career"||page=="album"||page=="ledger"||page=="purchase"||page=="trade"||page=="cool"||page=="goals"||page=="shop"||page=="settings")){RenderTexture.active=render;var shot=new Texture2D(size.x,size.y,TextureFormat.RGB24,false);shot.ReadPixels(new Rect(0,0,size.x,size.y),0,0);shot.Apply();File.WriteAllBytes(Path.GetFullPath("../audit-"+page+".png"),shot.EncodeToPNG());UnityEngine.Object.DestroyImmediate(shot);RenderTexture.active=null;}
+    ui.HandleBack();if(page=="career"||page=="album"||page=="ledger")ui.HandleBack();if(Get(ui,"modal")!=null)throw new Exception("Back must close "+page);
    }
   }
-  Debug.Log("LAYOUT_AUDIT_DONE 22 page/size checks; overflow labels="+overflows);
+  Debug.Log("LAYOUT_AUDIT_DONE 28 page/size checks; overflow labels="+overflows);
  }
 }
