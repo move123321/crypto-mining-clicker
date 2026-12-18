@@ -286,19 +286,37 @@ public partial class WebGameUI:MonoBehaviour {
   var status=Card("랙 "+(selectedRack+1)+" 냉각 시스템","",169);
   var reading=Text(status,"",10,39,392,73,13);LiveText(reading,()=>"쿨러 1개로 위쪽 행부터 함께 냉각합니다.\n1단계는 1행(2개), 최대 4행(8개) 적용.\n현재 "+g.CoolingRows(selectedRack)+"행 적용 · 전체 최고 "+Mathf.FloorToInt(g.Hottest())+"°C");
   var emergency=Button(status,"",10,123,392,34,()=>g.EmergencyCool(),Cyan);LiveText(emergency.GetComponentInChildren<Text>(),()=>g.EmergencyCoolRemaining()>0?"긴급 냉각 대기 · "+g.EmergencyCoolRemaining()+"초":"모든 랙 긴급 냉각 · 20°C 감소");live.Add(()=>emergency.interactable=g.EmergencyCoolRemaining()==0);
-  for(int row=0;row<4;row++)Card((row+1)+"행 · 슬롯 "+(row*2+1)+"–"+(row*2+2),row<g.CoolingRows(selectedRack)?Catalog.Cooler(g.RackCoolerLevel(selectedRack)).name+" 적용 중":"기본 냉각 · 랙 쿨러 미적용",76);
+  var coverage=Card("현재 냉각 범위","",154);CoolingDiagram(coverage,10,40,g.CoolingRows(selectedRack));
   foreach(var unit in g.S.coolingItems){int mounted=g.CoolerRack(unit.uid);if(mounted>=0&&mounted!=selectedRack)ActionCard(Catalog.Cooler(unit.coolerId).name,"현재 랙 "+(mounted+1)+"에서 사용 중입니다.\n이동하면 기존 랙의 냉각은 해제됩니다.","선택한 랙으로 이동",()=>{g.EquipCoolerToRack(unit.uid,selectedRack);Open("cool");},Gold,146);}
   foreach(var cl in Catalog.Coolers){if(cl.id==0)continue;bool unlocked=g.CoolerUnlocked(cl);var owned=g.S.coolingItems.Find(x=>x.coolerId==cl.id&&g.CoolerRack(x.uid)<0);bool active=g.RackCoolerLevel(selectedRack)==cl.id;
-   var card=Card(cl.name,"",185);CoolerArt(card,cl.id);
+   var card=Card(cl.name,"",295);CoolerArt(card,cl.id);
    var description=Text(card,"",10,38,250,100,12);
    LiveText(description,()=>{
     string status=active?"현재 랙 사용 중":owned!=null?"보유 쿨러 · 장착 가능":!g.CoolerUnlocked(cl)?"운영 "+g.Duration(Mathf.FloorToInt(cl.unlockSeconds*g.CycleFactor()))+" 필요":g.S.cash<cl.cost?"해금 완료 · 현금 부족":"구매 가능 · 현금 충분";
     return "최대 "+Mathf.Min(4,cl.id)+"행 · GPU "+(Mathf.Min(4,cl.id)*2)+"개\n냉각 -"+cl.rate.ToString("0.00")+"°C/초\n₩"+N(cl.cost)+"\n"+status;
    });
    int coolerId=cl.id;string coolerUid=owned==null?null:owned.uid;
-   var button=Button(card,"",10,141,392,34,()=>{if(g.RackCoolerLevel(selectedRack)==coolerId)return;var spare=string.IsNullOrEmpty(coolerUid)?null:g.S.coolingItems.Find(x=>x.uid==coolerUid);if(spare!=null){g.EquipCoolerToRack(coolerUid,selectedRack);Open("cool");}else if(g.CoolerUnlocked(cl)&&g.S.cash>=cl.cost&&g.BuyCooler(null,coolerId,selectedRack))Open("cool");},Cyan);
+   CoolingDiagram(card,10,141,Mathf.Min(4,cl.id),true);
+   var button=Button(card,"",10,251,392,34,()=>{if(g.RackCoolerLevel(selectedRack)==coolerId)return;var spare=string.IsNullOrEmpty(coolerUid)?null:g.S.coolingItems.Find(x=>x.uid==coolerUid);if(spare!=null){g.EquipCoolerToRack(coolerUid,selectedRack);Open("cool");}else if(g.CoolerUnlocked(cl)&&g.S.cash>=cl.cost&&g.BuyCooler(null,coolerId,selectedRack))Open("cool");},Cyan);
    var buttonLabel=button.GetComponentInChildren<Text>();live.Add(()=>{bool inUse=g.RackCoolerLevel(selectedRack)==coolerId;bool hasSpare=!string.IsNullOrEmpty(coolerUid)&&g.S.coolingItems.Exists(x=>x.uid==coolerUid);bool canBuy=g.CoolerUnlocked(cl)&&g.S.cash>=cl.cost;button.interactable=g.S.running&&!inUse&&(hasSpare||canBuy);buttonLabel.text=inUse?"현재 사용 중":hasSpare?"보유 쿨러 장착":!g.CoolerUnlocked(cl)?"인증 잠금":g.S.cash<cl.cost?"현금 부족":"구매하고 랙에 장착";});
   }
+ }
+ void CoolingDiagram(Transform parent,float left,float top,int rows,bool preview=false){
+  int current=g.CoolingRows(selectedRack),before=0,after=0;
+  for(int i=0;i<8;i++){bool occupied=g.At(selectedRack*8+i)!=null;bool cooled=i/2<rows;if(occupied&&i/2<current)before++;if(occupied&&cooled)after++;
+   var cell=Box(parent,"Cooling slot "+(i+1),left+(i%2)*73,top+(i/2)*25,68,22,cooled?C("19494b"):C("242b38"),cooled?Cyan:Muted);
+   Text(cell,(i+1)+" "+(occupied?"GPU":"빈칸"),2,0,64,22,10,cooled?Cyan:Muted,TextAnchor.MiddleCenter);
+  }
+  Text(parent,(preview?"장착 후 "+current+" → "+rows+"행":"위쪽 "+rows+"행 적용")+"\n냉각 GPU "+(preview?before+" → "+after:after.ToString())+"개\n청록: 적용 / 회색: 미적용",left+155,top,237,98,12,White,TextAnchor.UpperLeft);
+ }
+ void PurchasedGpu(GpuItem item){
+  Open("shop");foreach(Transform child in content){child.gameObject.SetActive(false);Destroy(child.gameObject);}live.Clear();y=0;
+  Card(Catalog.GPU(item.modelId).name+" 구매 완료",item.slot>=0?SlotName(item.slot)+"에 장착했습니다.":"보관함에 저장했습니다. 빈 슬롯을 누르면 바로 장착합니다.",94);
+  if(item.slot<0){int empty=0;for(int i=0;i<g.SlotCapacity();i++){int slot=i;if(g.At(slot)!=null)continue;empty++;
+   Button(content,SlotName(slot)+"에 장착",0,y,412,38,()=>{if(g.At(slot)!=null){Toast("이미 사용 중인 슬롯입니다.");PurchasedGpu(item);return;}g.Equip(item.uid,slot);Close();FocusRack(slot/8);},Cyan,13);y+=46;
+  }if(empty==0)ActionCard("빈 슬롯이 없습니다","구매한 GPU는 보관함에 있습니다. 교체할 장비를 직접 선택하세요.","장착 위치 선택",()=>{equipUid=item.uid;Open("inventory");},Gold,130);}
+  Button(content,item.slot<0?"보관하고 계속 쇼핑":"계속 쇼핑",0,y,412,38,()=>Open("shop"));y+=46;
+  content.sizeDelta=new Vector2(412,y+8);Refresh();
  }
  void Shop(){
   Card("장비 인증",Certification()+"\n"+(pendingSlot>=0?SlotName(pendingSlot)+"에 바로 장착":"구매한 GPU는 보관함에 보관됩니다.")+"\n보유 ₩"+N(g.S.cash),158);
@@ -309,7 +327,7 @@ public partial class WebGameUI:MonoBehaviour {
    var details=Text(card,"",10,40,222,98,12,White,TextAnchor.UpperLeft);LiveText(details,detail);
    var preview=Rect(card,"GPU Preview",250,51,152,76);
    GpuCardArt.Build(preview,m.id,FanSprite());
-   var purchase=Button(card,u?"구매":"잠금",10,146,392,34,()=>{if(g.BuyGpu(m.id,pendingSlot))pendingSlot=-1;Open("shop");});live.Add(()=>{bool certified=g.Certified(m);purchase.interactable=certified&&g.S.cash>=g.GpuPrice(m.id);purchase.GetComponentInChildren<Text>().text=certified?"구매":"잠금";});
+   var purchase=Button(card,u?"구매":"잠금",10,146,392,34,()=>{if(!g.BuyGpu(m.id,pendingSlot))return;pendingSlot=-1;PurchasedGpu(g.S.items[g.S.items.Count-1]);});live.Add(()=>{bool certified=g.Certified(m);purchase.interactable=certified&&g.S.cash>=g.GpuPrice(m.id);purchase.GetComponentInChildren<Text>().text=!certified?"인증 잠금":g.S.cash<g.GpuPrice(m.id)?"현금 부족":"구매";});
   }
  }
  static readonly string[] ids={"root","cooling","click","auto","oc","fork","fever"},nodeNames={"채굴 코어","열 차단막","클릭 강화","자동 채굴","안정적 오버클럭","채굴 숙련","집중 채굴"},req={"","root","root","root","click","auto","cooling"},desc={"모든 포크 업그레이드의 시작점입니다.","모든 장착 GPU의 발열을 20% 감소시키고 냉각을 강화합니다.","GPU 클릭 채굴량이 25% 증가합니다.","랙 전체 자동 채굴량이 30% 증가합니다.","오버클럭 보너스를 +30%에서 +50%로 강화합니다.","클릭 및 자동 채굴 수익이 영구적으로 10% 증가합니다.","집중 채굴 배율을 ×2에서 ×3으로, 지속시간을 25초로 강화합니다."};
@@ -337,7 +355,14 @@ public partial class WebGameUI:MonoBehaviour {
   Button(r,ready?"취소":"확인",20,363,390,40,()=>Open("fork"),Cyan);
  }
  void Line(Transform p,Vector2 a,Vector2 b,Color c,float width){Vector2 delta=b-a;var r=Box(p,"Line",a.x,a.y,delta.magnitude,width,c);r.pivot=new Vector2(0,.5f);r.localRotation=Quaternion.Euler(0,0,-Mathf.Atan2(delta.y,delta.x)*Mathf.Rad2Deg);r.GetComponent<Image>().raycastTarget=false;}
- void Trade(){Card("코인 선택","코인 해금은 환생 전까지 유지됩니다\n현재 채굴: "+g.MiningCoin().name,86);for(int i=0;i<Catalog.Coins.Length;i++){var c=Catalog.Coins[i];bool u=g.CoinUnlocked(c);float x=(i%2)*210;var tile=Box(content,c.name,x,y,202,112,Dark,g.S.tradeCoinId==c.id?Cyan:C("405071"));Text(tile,c.name,8,6,186,23,13,Cyan);var quote=Text(tile,"",8,31,186,39,11);LiveText(quote,()=>u?"₩"+market.Price(c.id).ToString("0.000")+" · 보유 "+D(g.Balance(c.id)):Catalog.GPU(c.unlockGpu).name+" 획득 시 해금");Button(tile,"차트",8,75,88,29,u?(Action)(()=>{g.SetTradeCoin(c.id);Open("trade");}):null,Cyan,10);Button(tile,g.S.miningCoinId==c.id?"채굴중":"채굴",104,75,90,29,u?(Action)(()=>{g.SetMiningCoin(c.id);Open("trade");}):null,null,10);if(i%2==1)y+=120;}
+ void QuickSale(){
+  string coin=g.S.tradeCoinId;
+  var card=Card("빠른 판매 · "+Catalog.Coin(coin).name,"",151);
+  var balance=Text(card,"",10,37,392,60,13);LiveText(balance,()=>"보유 "+D(g.Balance(coin))+" · 현금 ₩"+N(g.S.cash)+"\n전량 판매 예상 ₩"+N(g.Balance(coin)*market.Price(coin))+" · 현재 시세 기준");
+  var sell=Button(card,"선택 코인 전량 판매",10,107,392,34,()=>{if(g.Sell(coin,g.Balance(coin)))Open("trade");},Gold);
+  live.Add(()=>sell.interactable=g.Balance(coin)>0);
+ }
+ void Trade(){QuickSale();Card("코인 선택","코인 해금은 환생 전까지 유지됩니다\n현재 채굴: "+g.MiningCoin().name,86);for(int i=0;i<Catalog.Coins.Length;i++){var c=Catalog.Coins[i];bool u=g.CoinUnlocked(c);float x=(i%2)*210;var tile=Box(content,c.name,x,y,202,112,Dark,g.S.tradeCoinId==c.id?Cyan:C("405071"));Text(tile,c.name,8,6,186,23,13,Cyan);var quote=Text(tile,"",8,31,186,39,11);LiveText(quote,()=>u?"₩"+market.Price(c.id).ToString("0.000")+" · 보유 "+D(g.Balance(c.id)):Catalog.GPU(c.unlockGpu).name+" 획득 시 해금");Button(tile,"차트",8,75,88,29,u?(Action)(()=>{g.SetTradeCoin(c.id);Open("trade");}):null,Cyan,10);Button(tile,g.S.miningCoinId==c.id?"채굴중":"채굴",104,75,90,29,u?(Action)(()=>{g.SetMiningCoin(c.id);Open("trade");}):null,null,10);if(i%2==1)y+=120;}
  g.EnsureContract();var q=g.S.contract;var contract=Card("채굴 계약 · 완료 "+g.S.contractsCompleted,"",155);var qt=Text(contract,"",10,37,392,68,12);LiveText(qt,()=>(q.type=="mine"?"채굴":"판매")+" 계약 · "+Catalog.Coin(q.coinId).name+"\n"+N(q.progress)+" / "+N(q.target)+" · 보상 ₩"+N(q.reward));var claim=Button(contract,"[ 계약 보상 받기 ]",10,110,392,34,()=>{g.ClaimContract();Open("trade");},C("d383ff"));live.Add(()=>claim.interactable=q.progress>=q.target);
  string id=g.S.tradeCoinId;var chartBox=Card(Catalog.Coin(id).name+" / 원 · 5초봉","",275);var price=Text(chartBox,"",10,32,392,27,17,Gold);LiveText(price,()=>"₩"+market.Price(id).ToString("0.000"));var chart=Rect(chartBox,"Candlestick Chart",10,65,392,165).gameObject.AddComponent<CandleChart>();chart.Bind(market,id);var stats=Text(chartBox,"",10,233,392,33,11,Muted);LiveText(stats,()=>"다음 시세 "+Mathf.CeilToInt(market.Countdown)+"초 · 보유 "+D(g.Balance(id))+"\n전량 판매 예상 ₩"+N(g.Balance(id)*market.Price(id)));
  Text(content,"판매할 "+Catalog.Coin(id).name+" 수량",0,y,412,26,13);y+=30;var inputRect=Box(content,"판매 수량",0,y,412,45,Dark,Cyan);var input=inputRect.gameObject.AddComponent<TMP_InputField>();var inputImage=inputRect.GetComponent<Image>();inputImage.raycastTarget=true;input.targetGraphic=inputImage;input.textComponent=Text(inputRect,"",10,4,392,37,17);input.placeholder=Text(inputRect,"판매 수량 입력",10,4,392,37,14,Muted);input.textViewport=inputRect;input.contentType=TMP_InputField.ContentType.DecimalNumber;y+=54;var estimate=Text(content,"",0,y,412,30,12,Gold);y+=38;LiveText(estimate,()=>{double amount;return double.TryParse(input.text,NumberStyles.Float,CultureInfo.InvariantCulture,out amount)&&!double.IsInfinity(amount)&&!double.IsNaN(amount)?"예상 수령 ₩"+N(amount*market.Price(id)):"수량을 입력하세요.";});Button(content,"[ 입력 수량 판매 ]",0,y,412,40,()=>{double a;if(double.TryParse(input.text,NumberStyles.Float,CultureInfo.InvariantCulture,out a)&&g.Sell(id,a))Open("trade");else Toast("판매 수량과 보유 코인을 확인하세요.");},Cyan);y+=49;var all=Button(content,"[ "+Catalog.Coin(id).name+" 전량 판매 ]",0,y,412,40,()=>{g.Sell(id,g.Balance(id));Open("trade");});live.Add(()=>all.interactable=g.Balance(id)>0);y+=49;}

@@ -14,6 +14,29 @@ public static class ReleaseLayoutAudit {
  static RectTransform CoolerCard(Canvas canvas){return canvas.transform.Find("Mobile 480 x 854/Modal/Popup/Scroll/Viewport/Content/베이퍼 챔버") as RectTransform;}
  static TMP_Text CoolerDescription(RectTransform card){foreach(var text in card.GetComponentsInChildren<TMP_Text>(true))if(text.text.Contains("°C/초")&&text.text.Contains("₩"))return text;return null;}
  static Button CoolerButton(RectTransform card){var buttons=card.GetComponentsInChildren<Button>(true);if(buttons.Length!=1)throw new Exception("Vapor chamber card must contain exactly one purchase button");return buttons[0];}
+ static void CheckPurchaseAndSale(WebGameUI ui,GameManager g){
+  string saved=JsonUtility.ToJson(g.S);
+  try{
+   g.S.uidCounter=1000;g.S.cash=1000000;
+   Call(ui,"Open","shop");var root=(RectTransform)Get(ui,"content");
+   root.GetChild(1).GetComponentInChildren<Button>().onClick.Invoke();
+   var bought=g.S.items[g.S.items.Count-1];if(bought.slot!=-1)throw new Exception("Purchase must initially preserve storage choice");
+   root=(RectTransform)Get(ui,"content");Button equip=null;
+   foreach(var b in root.GetComponentsInChildren<Button>())if(b.GetComponentInChildren<TMP_Text>().text.Contains("에 장착")){equip=b;break;}
+   if(equip==null)throw new Exception("Purchase needs direct empty-slot choice");string first=g.At(0).uid;equip.onClick.Invoke();
+   if(bought.slot!=1||g.At(0).uid!=first)throw new Exception("Direct equip must preserve occupied slot");
+   for(int i=0;i<g.SlotCapacity();i++)if(g.At(i)==null)g.S.items.Add(new GpuItem{uid="full_"+i,slot=i});
+   if(!g.BuyGpu(0))throw new Exception("Full rack purchase should allow storage");bought=g.S.items[g.S.items.Count-1];Call(ui,"PurchasedGpu",bought);
+   root=(RectTransform)Get(ui,"content");foreach(var b in root.GetComponentsInChildren<Button>())if(b.GetComponentInChildren<TMP_Text>().text.Contains("에 장착"))throw new Exception("Full rack must not offer automatic replacement");
+   if(bought.slot!=-1||g.At(0).uid!=first)throw new Exception("Full rack must preserve equipment");
+   g.S.tradeCoinId="btcx";g.S.coins.Clear();g.S.coins.Add(new CoinBalance{id="btcx",amount=100});Call(ui,"Open","trade");root=(RectTransform)Get(ui,"content");
+   if(!root.GetChild(0).name.StartsWith("빠른 판매"))throw new Exception("Quick sale must be first");
+   double cash=g.S.cash;root.GetChild(0).GetComponentInChildren<Button>().onClick.Invoke();
+   if(g.Balance("btcx")!=0||g.S.cash<=cash)throw new Exception("Quick sale must exchange selected balance");
+   root=(RectTransform)Get(ui,"content");if(root.GetChild(0).GetComponentInChildren<Button>().interactable)throw new Exception("Empty sale must be disabled");
+   Debug.Log("UX_FLOW_CHECKS_PASSED purchase, direct equip, full rack preservation, quick sale, zero balance");
+  }finally{ui.Close();g.S=JsonUtility.FromJson<SaveData>(saved);}
+ }
  static void CheckSettings(WebGameUI ui,Canvas canvas){
   string[] keys={"mining_music_volume","mining_effects_volume","mining_music_muted","mining_effects_muted","mining_fps","mining_fan_animation"};
   var had=new bool[keys.Length];var saved=new int[keys.Length];int originalFps=Application.targetFrameRate;
@@ -52,6 +75,7 @@ public static class ReleaseLayoutAudit {
   SetField(g.S,"cash",25000);Call(ui,"Refresh");coolerButton.onClick.Invoke();
   if(g.RackCoolerLevel(0)!=2||g.S.coolingItems.Find(x=>x.coolerId==2)==null)throw new Exception("Vapor chamber button purchases and equips cooler tier two");
   ui.Close();Call(ui,"Refresh");
+  CheckPurchaseAndSale(ui,g);
   CheckSettings(ui,canvas);
   var camera=new GameObject("Camera",typeof(Camera)).GetComponent<Camera>();var render=new RenderTexture(1080,2400,24);camera.targetTexture=render;canvas.renderMode=RenderMode.ScreenSpaceCamera;canvas.worldCamera=camera;canvas.planeDistance=10;var scaler=canvas.GetComponent<CanvasScaler>();scaler.uiScaleMode=CanvasScaler.ScaleMode.ConstantPixelSize;scaler.scaleFactor=2;
   var screen=(RectTransform)Get(ui,"screen");var safe=new Rect(0,90,1080,2210);screen.localScale=MobileSafeArea.Fit(safe,2);screen.anchoredPosition=(safe.center-new Vector2(540,1200))/2;
@@ -59,17 +83,17 @@ public static class ReleaseLayoutAudit {
   foreach(var size in new[]{new Vector2Int(720,1280),new Vector2Int(1080,2400)}){
    camera.targetTexture=null;render.Release();UnityEngine.Object.DestroyImmediate(render);render=new RenderTexture(size.x,size.y,24);camera.targetTexture=render;
    screen.localScale=MobileSafeArea.Fit(new Rect(0,80,size.x,size.y-120),2);screen.anchoredPosition=new Vector2(0,20);
-   foreach(var page in new[]{"settings","privacy","goals","gpu","inventory","cool","shop","fork","trade","estate"}){
-    Call(ui,"Open",page);Canvas.ForceUpdateCanvases();
+   foreach(var page in new[]{"settings","privacy","goals","gpu","inventory","cool","shop","fork","trade","estate","purchase"}){
+    if(page=="purchase")Call(ui,"PurchasedGpu",new GpuItem{uid="preview",slot=-1});else Call(ui,"Open",page);Canvas.ForceUpdateCanvases();
     if(page=="settings")foreach(var slider in ((RectTransform)Get(ui,"modal")).GetComponentsInChildren<Slider>()){
      float trackWidth=((RectTransform)slider.fillRect.parent).rect.width;
      if(slider.handleRect.rect.height>54||Mathf.Abs(slider.fillRect.rect.width-trackWidth*slider.normalizedValue)>.5f)throw new Exception("Volume slider geometry must fit its track and value");
     }
     foreach(var text in canvas.GetComponentsInChildren<TextMeshProUGUI>()){text.ForceMeshUpdate();if(text.isTextOverflowing){overflows++;Debug.Log("LAYOUT_OVERFLOW "+size+" / "+page+" / "+text.text);}}Canvas.ForceUpdateCanvases();camera.Render();camera.Render();
-    if(size.x==720&&(page=="trade"||page=="goals"||page=="shop"||page=="settings")){RenderTexture.active=render;var shot=new Texture2D(size.x,size.y,TextureFormat.RGB24,false);shot.ReadPixels(new Rect(0,0,size.x,size.y),0,0);shot.Apply();File.WriteAllBytes(Path.GetFullPath("../audit-"+page+".png"),shot.EncodeToPNG());UnityEngine.Object.DestroyImmediate(shot);RenderTexture.active=null;}
+    if(size.x==720&&(page=="purchase"||page=="trade"||page=="cool"||page=="goals"||page=="shop"||page=="settings")){RenderTexture.active=render;var shot=new Texture2D(size.x,size.y,TextureFormat.RGB24,false);shot.ReadPixels(new Rect(0,0,size.x,size.y),0,0);shot.Apply();File.WriteAllBytes(Path.GetFullPath("../audit-"+page+".png"),shot.EncodeToPNG());UnityEngine.Object.DestroyImmediate(shot);RenderTexture.active=null;}
     ui.HandleBack();if(Get(ui,"modal")!=null)throw new Exception("Back must close "+page);
    }
   }
-  Debug.Log("LAYOUT_AUDIT_DONE 20 page/size checks; overflow labels="+overflows);
+  Debug.Log("LAYOUT_AUDIT_DONE 22 page/size checks; overflow labels="+overflows);
  }
 }
